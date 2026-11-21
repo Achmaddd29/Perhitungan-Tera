@@ -1,9 +1,9 @@
-
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 from datetime import datetime
 import locale
+import math
 
 # ==========================================
 # KONFIGURASI APLIKASI
@@ -11,11 +11,10 @@ import locale
 
 st.set_page_config(
     page_title="Rotary Dryer Calculator DMB",
-    page_icon="🏭",
     layout="wide"
 )
 
-# Bahasa Indonesia
+# Format tanggal Indonesia
 try:
     locale.setlocale(locale.LC_TIME, 'id_ID.UTF-8')
 except locale.Error:
@@ -26,71 +25,88 @@ except locale.Error:
 
 
 # ==========================================
-# FUNGSI PERHITUNGAN ROTARY DRYER
+# FUNGSI PERHITUNGAN KAPASITAS DRYER
 # ==========================================
 
 def calculate_dryer_capacity(
-    weight_gross,
-    box_weight,
+    weight_dry,
     mc_in,
     mc_out,
-    fill_time
+    fill_time,
+    height,
+    reference_height
 ):
 
-    # 1. Menghitung berat serbuk kering netto
-    weight_dry = weight_gross - box_weight
+    # Validasi input
+    if weight_dry <= 0:
+        raise ValueError("Berat netto harus lebih dari 0 kg.")
 
-    # 2. Menghitung berat serbuk basah
-    weight_wet = weight_dry * (
-        (1 - mc_out) / (1 - mc_in)
+    if fill_time <= 0:
+        raise ValueError("Waktu pengisian harus lebih dari 0 detik.")
+
+    if height <= 0 or height > 3:
+        raise ValueError("Ketinggian pengukuran harus 0-3 meter.")
+
+    if reference_height <= 0:
+        raise ValueError("Ketinggian referensi harus lebih dari 0.")
+
+    if mc_in >= 1 or mc_out >= 1:
+        raise ValueError("MC harus kurang dari 100%.")
+
+    if mc_in <= mc_out:
+        raise ValueError("MC Input harus lebih tinggi dari MC Output.")
+
+    # 1. Faktor koreksi ketinggian
+    height_factor = math.sqrt(height / reference_height)
+
+    # 2. Waktu pengisian normalisasi
+    corrected_time = fill_time * height_factor
+
+    # 3. Berat serbuk kering
+    dry_weight = weight_dry
+
+    # 4. Konversi berat serbuk kering ke serbuk basah
+    wet_equivalent = (
+        dry_weight * (1 - mc_out) / (1 - mc_in)
     )
 
-    # 3. Menghitung jumlah kotak per jam
-    boxes_per_hour = 3600 / fill_time
+    # 5. Jumlah pengisian per jam
+    boxes_per_hour = 3600 / corrected_time
 
-    # 4. Menghitung kapasitas serbuk kering
-    capacity_kg_per_hour = (
-        boxes_per_hour * weight_dry
-    )
+    # 6. Kapasitas serbuk kering
+    capacity_kg_hour = boxes_per_hour * dry_weight
 
-    # 5. Konversi kg ke ton
-    capacity_ton_per_hour = (
-        capacity_kg_per_hour / 1000
-    )
+    capacity_ton_hour = capacity_kg_hour / 1000
 
-    # 6. Menghitung kapasitas serbuk basah
-    wet_capacity_kg_per_hour = (
-        boxes_per_hour * weight_wet
-    )
+    # 7. Perkiraan kapasitas ekuivalen serbuk basah
+    wet_capacity_kg_hour = boxes_per_hour * wet_equivalent
 
     debug_data = {
-        "Berat Kotor Kotak + Serbuk (kg)": weight_gross,
-        "Berat Kotak Kosong (kg)": box_weight,
-        "Berat Serbuk Kering Netto (kg)": weight_dry,
-        "Berat Serbuk Basah Estimasi (kg)": weight_wet,
+        "Berat Netto Serbuk Kering (kg)": dry_weight,
         "MC Input (%)": mc_in * 100,
         "MC Output (%)": mc_out * 100,
-        "Waktu Isi Kotak (detik)": fill_time,
-        "Jumlah Kotak per Jam": boxes_per_hour,
-        "Kapasitas Serbuk Kering (kg/jam)": capacity_kg_per_hour,
-        "Kapasitas Serbuk Kering (ton/jam)": capacity_ton_per_hour,
-        "Kapasitas Serbuk Basah (kg/jam)": wet_capacity_kg_per_hour
+        "Ketinggian Pengukuran (m)": height,
+        "Ketinggian Referensi (m)": reference_height,
+        "Faktor Koreksi Ketinggian": height_factor,
+        "Waktu Pengisian Aktual (detik)": fill_time,
+        "Waktu Pengisian Normalisasi (detik)": corrected_time,
+        "Pengisian per Jam": boxes_per_hour,
+        "Berat Ekuivalen Serbuk Basah (kg)": wet_equivalent,
+        "Kapasitas Serbuk Kering (kg/jam)": capacity_kg_hour,
+        "Kapasitas Serbuk Kering (ton/jam)": capacity_ton_hour,
+        "Kapasitas Ekuivalen Serbuk Basah (kg/jam)": wet_capacity_kg_hour
     }
 
-    return (
-        capacity_ton_per_hour,
-        capacity_kg_per_hour,
-        debug_data
-    )
+    return capacity_ton_hour, capacity_kg_hour, debug_data
 
 
 # ==========================================
-# TAB APLIKASI
+# TABS APLIKASI
 # ==========================================
 
 tab1, tab2, tab3 = st.tabs([
     "ℹ️ Instruksi Pemakaian",
-    "📊 Kalkulator",
+    "📊 Kalkulator TERA",
     "📢 Laporan Hasil Pengeringan"
 ])
 
@@ -101,152 +117,134 @@ tab1, tab2, tab3 = st.tabs([
 
 with tab1:
 
-    st.title("🏭 Rotary Dryer Calculator DMB")
+    st.title("ℹ️ Instruksi Penggunaan")
 
     st.markdown("""
-    ### Instruksi Penggunaan
+    ### Langkah Penggunaan Kalkulator TERA
 
-    **1. Pengukuran TERA**
-    - Timbang kotak kosong.
-    - Timbang kotak bersama serbuk kering.
-    - Sistem akan menghitung berat netto secara otomatis.
+    1. Masukkan berat netto serbuk kering.
+    2. Masukkan MC Input dan MC Output.
+    3. Masukkan waktu pengisian kotak hingga penuh.
+    4. Masukkan ketinggian posisi pengukuran.
+    5. Masukkan ketinggian referensi yang ditetapkan.
+    6. Klik tombol Hitung Kapasitas.
 
-    **2. Input Moisture Content**
-    - Masukkan MC Input sebelum pengeringan.
-    - Masukkan MC Output setelah pengeringan.
+    ### Dasar Perhitungan
 
-    **3. Waktu Pengisian**
-    - Catat waktu yang dibutuhkan sampai kotak terisi penuh.
-    - Masukkan waktu dalam satuan detik.
+    - Berat netto serbuk kering menjadi dasar kapasitas.
+    - Ketinggian referensi menjadi titik normalisasi.
+    - Waktu pengisian dikoreksi menggunakan faktor ketinggian.
+    - Hasil kapasitas ditampilkan dalam kg/jam dan ton/jam.
 
-    **4. Hasil Perhitungan**
-    - Berat serbuk kering netto.
-    - Estimasi berat serbuk basah.
-    - Jumlah kotak per jam.
-    - Kapasitas serbuk kering kg/jam dan ton/jam.
+    **Catatan:** Faktor ketinggian merupakan model pendekatan
+    yang perlu divalidasi melalui pengujian lapangan.
     """)
-
-    st.info(
-        "Dasar perhitungan kapasitas menggunakan berat "
-        "serbuk kering netto, bukan berat kotor kotak."
-    )
 
 
 # ==========================================
-# TAB 2: KALKULATOR
+# TAB 2: KALKULATOR TERA
 # ==========================================
 
 with tab2:
 
-    st.title("📊 Kalkulator Kapasitas Rotary Dryer")
+    st.title("📌 Kalkulator Kapasitas Rotary Dryer")
+    st.caption("DMB - TERA Capacity Measurement")
 
     col1, col2 = st.columns(2)
 
     with col1:
 
-        st.subheader("⚖️ Data Penimbangan")
-
-        weight_gross = st.number_input(
-            "Berat Kotor Kotak + Serbuk (kg)",
+        weight_dry = st.number_input(
+            "⚖️ Berat Netto Serbuk Kering (kg)",
             min_value=0.1,
             value=11.0,
             step=0.1
         )
 
-        box_weight = st.number_input(
-            "Berat Kotak Kosong (kg)",
-            min_value=0.0,
-            value=4.0,
-            step=0.1
-        )
-
-        fill_time = st.number_input(
-            "Waktu Kotak Terisi Penuh (detik)",
-            min_value=1.0,
-            value=14.0,
-            step=1.0
-        )
-
-    with col2:
-
-        st.subheader("💧 Moisture Content")
-
         mc_in = st.number_input(
-            "MC Input (%)",
+            "💧 Moisture Content Input (%)",
             min_value=0.0,
             max_value=99.9,
             value=55.0,
             step=0.1
-        ) / 100
+        )
+
+        height = st.number_input(
+            "📏 Ketinggian Pengukuran (meter)",
+            min_value=0.01,
+            max_value=3.0,
+            value=1.0,
+            step=0.1
+        )
+
+    with col2:
 
         mc_out = st.number_input(
-            "MC Output (%)",
+            "🔥 Moisture Content Output (%)",
             min_value=0.0,
             max_value=99.9,
             value=15.0,
             step=0.1
-        ) / 100
-
-    st.divider()
-
-    # Validasi input
-    if weight_gross <= box_weight:
-
-        st.error(
-            "Berat kotor harus lebih besar "
-            "daripada berat kotak kosong."
         )
 
-    elif mc_in <= mc_out:
-
-        st.error(
-            "MC Input harus lebih besar daripada MC Output."
+        fill_time = st.number_input(
+            "⏳ Waktu Pengisian Kotak (detik)",
+            min_value=0.1,
+            value=14.0,
+            step=0.1
         )
 
-    else:
+        reference_height = st.number_input(
+            "📐 Ketinggian Referensi (meter)",
+            min_value=0.01,
+            max_value=3.0,
+            value=1.0,
+            step=0.1
+        )
 
-        if st.button(
-            "🔍 HITUNG KAPASITAS",
-            use_container_width=True
-        ):
+    st.info(
+        "Berat netto adalah berat serbuk kering saja, "
+        "tanpa berat kotak."
+    )
+
+    if st.button("🔍 HITUNG KAPASITAS", type="primary"):
+
+        try:
 
             capacity_ton, capacity_kg, debug_data = (
                 calculate_dryer_capacity(
-                    weight_gross,
-                    box_weight,
-                    mc_in,
-                    mc_out,
-                    fill_time
+                    weight_dry,
+                    mc_in / 100,
+                    mc_out / 100,
+                    fill_time,
+                    height,
+                    reference_height
                 )
             )
 
-            st.success("Perhitungan berhasil!")
+            st.success(
+                f"✅ Kapasitas Dryer: {capacity_ton:.2f} ton/jam"
+            )
 
-            # HASIL UTAMA
+            # Hasil utama
             col1, col2, col3 = st.columns(3)
 
-            with col1:
-                st.metric(
-                    "Kapasitas Dryer",
-                    f"{capacity_ton:.2f} Ton/Jam"
-                )
+            col1.metric(
+                "Kapasitas Serbuk Kering",
+                f"{capacity_kg:,.2f} kg/jam"
+            )
 
-            with col2:
-                st.metric(
-                    "Kapasitas Kg/Jam",
-                    f"{capacity_kg:,.2f} Kg"
-                )
+            col2.metric(
+                "Kapasitas Ton/Jam",
+                f"{capacity_ton:.2f} ton/jam"
+            )
 
-            with col3:
-                st.metric(
-                    "Berat Serbuk Kering",
-                    f"{weight_gross - box_weight:.2f} Kg"
-                )
+            col3.metric(
+                "Waktu Normalisasi",
+                f"{debug_data['Waktu Pengisian Normalisasi (detik)']:.2f} detik"
+            )
 
-            st.divider()
-
-            # DETAIL PERHITUNGAN
-            st.subheader("📋 Detail Hasil Perhitungan")
+            st.subheader("📋 Detail Perhitungan")
 
             debug_df = pd.DataFrame(
                 debug_data.items(),
@@ -259,33 +257,18 @@ with tab2:
                 hide_index=True
             )
 
-            # GRAFIK MC
-            st.subheader("📊 Perbandingan Moisture Content")
-
-            mc_data = pd.DataFrame({
+            # Grafik MC
+            data = pd.DataFrame({
                 "Parameter": ["MC Input", "MC Output"],
-                "Moisture Content": [
-                    mc_in * 100,
-                    mc_out * 100
-                ]
+                "Moisture Content": [mc_in, mc_out]
             })
 
             fig = px.bar(
-                mc_data,
+                data,
                 x="Parameter",
                 y="Moisture Content",
                 text="Moisture Content",
-                title="Perbandingan MC Sebelum dan Sesudah Dryer"
-            )
-
-            fig.update_traces(
-                texttemplate="%{text:.1f}%",
-                textposition="outside"
-            )
-
-            fig.update_layout(
-                yaxis_title="Moisture Content (%)",
-                xaxis_title="Tahapan Pengeringan"
+                title="📊 Perbandingan Moisture Content"
             )
 
             st.plotly_chart(
@@ -293,28 +276,22 @@ with tab2:
                 use_container_width=True
             )
 
-            # RUMUS
-            st.subheader("🧮 Dasar Rumus")
+            # Simpan hasil untuk laporan
+            st.session_state["tera_result"] = {
+                "weight_dry": weight_dry,
+                "mc_in": mc_in,
+                "mc_out": mc_out,
+                "height": height,
+                "reference_height": reference_height,
+                "fill_time": fill_time,
+                "capacity_kg": capacity_kg,
+                "capacity_ton": capacity_ton,
+                "debug_data": debug_data
+            }
 
-            st.latex(
-                r"W_{kering}=W_{kotor}-W_{kotak}"
-            )
+        except ValueError as e:
 
-            st.latex(
-                r"Capacity=\frac{3600}{FillTime}"
-                r"\times W_{kering}"
-            )
-
-            st.write(
-                f"Berat Netto = {weight_gross} - "
-                f"{box_weight} = "
-                f"{weight_gross - box_weight:.2f} kg"
-            )
-
-            st.write(
-                f"Kapasitas = 3600 / {fill_time} "
-                f"× {weight_gross - box_weight:.2f}"
-            )
+            st.error(str(e))
 
 
 # ==========================================
@@ -325,20 +302,19 @@ with tab3:
 
     st.title("📢 Laporan Hasil Pengeringan")
 
-    # DATA LAPORAN
-    tanggal = st.date_input(
-        "📅 Pilih Tanggal Laporan",
-        datetime.now().date()
-    )
-
-    shift = st.selectbox(
-        "🕒 Pilih Shift",
-        ["Shift 1 - Pagi", "Shift 2 - Malam"]
-    )
-
     col1, col2 = st.columns(2)
 
     with col1:
+
+        tanggal = st.date_input(
+            "📅 Tanggal Laporan",
+            datetime.now()
+        )
+
+        shift = st.selectbox(
+            "🕒 Pilih Shift",
+            ["Shift 1 - Pagi", "Shift 2 - Malam"]
+        )
 
         start_time = st.time_input(
             "⏰ Waktu Mulai",
@@ -347,8 +323,6 @@ with tab3:
             ).time()
         )
 
-    with col2:
-
         end_time = st.time_input(
             "⏰ Waktu Selesai",
             value=datetime.strptime(
@@ -356,13 +330,7 @@ with tab3:
             ).time()
         )
 
-    st.divider()
-
-    st.subheader("📊 Data Produksi")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
+    with col2:
 
         density = st.number_input(
             "🧪 Density Serbuk (kg/m³)",
@@ -373,49 +341,35 @@ with tab3:
 
         selected_tera = st.selectbox(
             "📌 Pilih Hasil TERA",
-            [
-                "TERA 1",
-                "TERA 2",
-                "TERA 3",
-                "TERA 4",
-                "TERA 5"
-            ]
+            ["TERA 1", "TERA 2", "TERA 3", "TERA 4", "TERA 5"]
         )
 
         one_hour_production = st.number_input(
-            f"Produksi per Jam {selected_tera} (kg)",
+            f"📊 Produksi per Jam {selected_tera} (kg)",
             min_value=0.0,
-            value=0.0,
             step=1.0
         )
 
-    with col2:
-
         total_production = st.number_input(
-            "Total Produksi Operasional (kg)",
+            "📌 Total Produksi Operasional (kg)",
             min_value=0.0,
-            value=0.0,
             step=1.0
         )
 
         total_hours = st.number_input(
-            "Total Jam Operasional",
+            "⏳ Total Jam Operasional",
             min_value=0.1,
-            value=4.0,
-            step=0.5
+            step=0.5,
+            value=1.0
         )
 
-    st.divider()
-
-    # DURASI OPERASIONAL
+    # Durasi operasi, termasuk melewati tengah malam
     start_dt = datetime.combine(
-        tanggal,
-        start_time
+        tanggal, start_time
     )
 
     end_dt = datetime.combine(
-        tanggal,
-        end_time
+        tanggal, end_time
     )
 
     if end_dt < start_dt:
@@ -426,59 +380,63 @@ with tab3:
         end_dt - start_dt
     ).total_seconds() / 3600
 
-    # GENERATE LAPORAN
-    if st.button(
-        "📄 GENERATE LAPORAN",
-        use_container_width=True
-    ):
+    avg_production = (
+        total_production / total_hours
+        if total_hours > 0 else 0
+    )
 
-        if duration_hours <= 0 or total_hours <= 0:
-            st.error("Periksa kembali waktu operasional.")
+    if st.button("📄 GENERATE LAPORAN"):
+
+        tera = st.session_state.get("tera_result")
+
+        if tera is None:
+
+            st.warning(
+                "Silakan hitung kapasitas TERA terlebih dahulu "
+                "pada Tab Kalkulator."
+            )
+
         else:
 
-            avg_production = (
-                total_production / total_hours
-            )
-
             formatted_date = tanggal.strftime(
-                "%d-%m-%Y"
+                "%A, %d %B %Y"
+            ).capitalize()
+
+            st.markdown(f"""
+            ### 📅 {formatted_date} ({shift})
+
+            **1. HASIL PENGUKURAN TERA**
+
+            - Jenis pengukuran: {selected_tera}
+            - Berat netto serbuk kering: {tera['weight_dry']:.2f} kg
+            - Waktu pengisian aktual: {tera['fill_time']:.2f} detik
+            - Ketinggian pengukuran: {tera['height']:.2f} meter
+            - Ketinggian referensi: {tera['reference_height']:.2f} meter
+            - Faktor koreksi ketinggian: {tera['debug_data']['Faktor Koreksi Ketinggian']:.3f}
+            - Waktu pengisian normalisasi: {tera['debug_data']['Waktu Pengisian Normalisasi (detik)']:.2f} detik
+
+            **2. HASIL KAPASITAS ROTARY DRYER**
+
+            - Kapasitas TERA: {tera['capacity_kg']:,.2f} kg/jam
+            - Kapasitas TERA: {tera['capacity_ton']:.2f} ton/jam
+            - Produksi per jam input laporan: {one_hour_production:,.2f} kg
+            - Total produksi aktual: {total_production:,.2f} kg
+            - Rata-rata produksi aktual: {avg_production:,.2f} kg/jam
+
+            **3. PARAMETER BAHAN**
+
+            - Density serbuk: {density:.2f} kg/m³
+            - MC Input: {tera['mc_in']:.2f}%
+            - MC Output: {tera['mc_out']:.2f}%
+
+            **4. WAKTU OPERASIONAL**
+
+            - Waktu mulai: {start_time.strftime('%H:%M')}
+            - Waktu selesai: {end_time.strftime('%H:%M')}
+            - Durasi berdasarkan jam: {duration_hours:.2f} jam
+            """)
+
+            st.caption(
+                "Laporan menggunakan hasil TERA terakhir yang "
+                "dihitung pada Tab Kalkulator."
             )
-
-            st.success("Laporan berhasil dibuat!")
-
-            report = f"""
-### 📅 LAPORAN HASIL PENGERINGAN
-**Tanggal:** {formatted_date}  
-**Shift:** {shift}
-
-**1. HASIL TERA**
-- Pengujian: {selected_tera}
-- Waktu pengukuran: {start_time.strftime('%H:%M')} - {end_time.strftime('%H:%M')}
-- Berat kotor: {weight_gross:.2f} kg
-- Berat kotak kosong: {box_weight:.2f} kg
-- Berat serbuk kering netto: {weight_gross - box_weight:.2f} kg
-- Waktu pengisian: {fill_time:.0f} detik
-- Kapasitas teoritis: {one_hour_production:.2f} kg/jam
-
-**2. HASIL PRODUKSI**
-- Durasi pengukuran: {duration_hours:.2f} jam
-- Total jam operasional: {total_hours:.2f} jam
-- Total produksi: {total_production:.2f} kg
-- Rata-rata produksi: {avg_production:.2f} kg/jam
-
-**3. PARAMETER BAHAN**
-- Density serbuk: {density:.2f} kg/m³
-- MC Input: {mc_in * 100:.2f}%
-- MC Output: {mc_out * 100:.2f}%
-
-"""
-
-            st.markdown(report)
-
-            st.download_button(
-                "⬇️ Download Laporan TXT",
-                data=report,
-                file_name=f"Laporan_Dryer_{formatted_date}.txt",
-                mime="text/plain"
-            )
-
